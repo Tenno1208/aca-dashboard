@@ -93,6 +93,8 @@ export default function AcaDashboard() {
   const [selectedCourse, setSelectedCourse] = useState<string>("Semua");
   const [selectedDay, setSelectedDay] = useState<string>("Senin");
   const [todayDayName, setTodayDayName] = useState<string>("Senin");
+  const [todayStr, setTodayStr] = useState<string>("");
+  const [nowMs, setNowMs] = useState<number>(0);
   const [clock, setClock] = useState<string>("");
 
   // Modal & Toast State
@@ -140,10 +142,14 @@ export default function AcaDashboard() {
       }
     });
 
+    const now = new Date();
     const dayNames = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-    const today = dayNames[new Date().getDay()];
+    const today = dayNames[now.getDay()];
     setTodayDayName(today);
     if (DAYS.includes(today)) setSelectedDay(today);
+
+    setTodayStr(now.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }));
+    setNowMs(now.getTime());
 
     const updateTime = () => {
       setClock(
@@ -240,14 +246,10 @@ export default function AcaDashboard() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isChatOpen]);
 
-  const todayStr = useMemo(
-    () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
-    []
-  );
-
   // Map status presensi hari ini berdasarkan schedule_id
   const attendanceTodayMap = useMemo(() => {
     const map: Record<string, AttendanceLog["status"]> = {};
+    if (!todayStr) return map;
     attendanceLogs
       .filter((l) => l.date === todayStr)
       .forEach((l) => {
@@ -260,7 +262,6 @@ export default function AcaDashboard() {
   const attendanceSummary = useMemo(() => {
     const stats: Record<string, { hadir: number; total: number }> = {};
 
-    // Inisialisasi semua matkul dari jadwal KRS agar tetap tampil meski 0 pertemuan
     schedules.forEach((s) => {
       if (!stats[s.course]) {
         stats[s.course] = { hadir: 0, total: 0 };
@@ -290,13 +291,14 @@ export default function AcaDashboard() {
   }, [schedules, attendanceLogs]);
 
   const isUrgent = (iso: string) => {
-    const diffHours = (new Date(iso).getTime() - Date.now()) / 3600000;
+    if (!nowMs) return false;
+    const diffHours = (new Date(iso).getTime() - nowMs) / 3600000;
     return diffHours > 0 && diffHours <= 24;
   };
 
   const urgentCount = useMemo(
     () => tasks.filter((t) => isUrgent(t.deadline)).length,
-    [tasks]
+    [tasks, nowMs]
   );
 
   const coursesList = useMemo(
@@ -331,11 +333,13 @@ export default function AcaDashboard() {
   };
 
   const handleMarkAttendance = async (cls: ScheduleItem, status: "hadir" | "libur") => {
-    const logId = `${todayStr}_${cls.id}`;
+    const activeDate =
+      todayStr || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+    const logId = `${activeDate}_${cls.id}`;
     await setDoc(
       doc(db, "attendance_logs", logId),
       {
-        date: todayStr,
+        date: activeDate,
         schedule_id: cls.id,
         course: cls.course,
         room: cls.room || "-",
