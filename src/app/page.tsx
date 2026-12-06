@@ -7,6 +7,7 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  setDoc,
   doc,
   query,
   where,
@@ -32,6 +33,7 @@ import {
   Send,
   Sparkles,
   LogOut,
+  UserCheck,
 } from "lucide-react";
 
 interface TaskItem {
@@ -58,6 +60,16 @@ interface MaterialGroup {
   chunks: number;
 }
 
+interface AttendanceLog {
+  id: string;
+  date: string;
+  schedule_id: string;
+  course: string;
+  room?: string;
+  start_time?: string;
+  status: "hadir" | "libur" | "pending" | "snoozed";
+}
+
 interface ChatMsg {
   role: "user" | "assistant";
   content: string;
@@ -77,9 +89,10 @@ export default function AcaDashboard() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [materials, setMaterials] = useState<MaterialGroup[]>([]);
-  const [attendanceToday, setAttendanceToday] = useState<Record<string, string>>({});
+  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceLog[]>([]);
   const [selectedCourse, setSelectedCourse] = useState<string>("Semua");
   const [selectedDay, setSelectedDay] = useState<string>("Senin");
+  const [todayDayName, setTodayDayName] = useState<string>("Senin");
   const [clock, setClock] = useState<string>("");
 
   // Modal & Toast State
@@ -129,6 +142,7 @@ export default function AcaDashboard() {
 
     const dayNames = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
     const today = dayNames[new Date().getDay()];
+    setTodayDayName(today);
     if (DAYS.includes(today)) setSelectedDay(today);
 
     const updateTime = () => {
@@ -206,14 +220,12 @@ export default function AcaDashboard() {
       setMaterials(grouped);
     });
 
-    const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
-    const qAbsen = query(collection(db, "attendance_logs"), where("date", "==", todayStr));
-    const unsubAbsen = onSnapshot(qAbsen, (snapshot) => {
-      const map: Record<string, string> = {};
-      snapshot.docs.forEach((d) => {
-        map[d.data().schedule_id] = d.data().status;
-      });
-      setAttendanceToday(map);
+    const unsubAbsen = onSnapshot(collection(db, "attendance_logs"), (snapshot) => {
+      const list: AttendanceLog[] = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AttendanceLog, "id">),
+      }));
+      setAttendanceLogs(list);
     });
 
     return () => {
@@ -227,6 +239,55 @@ export default function AcaDashboard() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isChatOpen]);
+
+  const todayStr = useMemo(
+    () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
+    []
+  );
+
+  // Map status presensi hari ini berdasarkan schedule_id
+  const attendanceTodayMap = useMemo(() => {
+    const map: Record<string, AttendanceLog["status"]> = {};
+    attendanceLogs
+      .filter((l) => l.date === todayStr)
+      .forEach((l) => {
+        map[l.schedule_id] = l.status;
+      });
+    return map;
+  }, [attendanceLogs, todayStr]);
+
+  // Hitung rekap persentase kehadiran per mata kuliah
+  const attendanceSummary = useMemo(() => {
+    const stats: Record<string, { hadir: number; total: number }> = {};
+
+    // Inisialisasi semua matkul dari jadwal KRS agar tetap tampil meski 0 pertemuan
+    schedules.forEach((s) => {
+      if (!stats[s.course]) {
+        stats[s.course] = { hadir: 0, total: 0 };
+      }
+    });
+
+    attendanceLogs.forEach((log) => {
+      if (log.status === "libur") return;
+      const cName = log.course || "Umum";
+      if (!stats[cName]) {
+        stats[cName] = { hadir: 0, total: 0 };
+      }
+      stats[cName].total += 1;
+      if (log.status === "hadir") {
+        stats[cName].hadir += 1;
+      }
+    });
+
+    return Object.entries(stats)
+      .map(([courseName, val]) => ({
+        course: courseName,
+        hadir: val.hadir,
+        total: val.total,
+        pct: val.total > 0 ? Math.round((val.hadir / val.total) * 100) : 100,
+      }))
+      .sort((a, b) => a.course.localeCompare(b.course));
+  }, [schedules, attendanceLogs]);
 
   const isUrgent = (iso: string) => {
     const diffHours = (new Date(iso).getTime() - Date.now()) / 3600000;
@@ -267,6 +328,29 @@ export default function AcaDashboard() {
     } catch {
       return iso;
     }
+  };
+
+  const handleMarkAttendance = async (cls: ScheduleItem, status: "hadir" | "libur") => {
+    const logId = `${todayStr}_${cls.id}`;
+    await setDoc(
+      doc(db, "attendance_logs", logId),
+      {
+        date: todayStr,
+        schedule_id: cls.id,
+        course: cls.course,
+        room: cls.room || "-",
+        start_time: cls.start_time,
+        status,
+        snooze_until: null,
+        updated_at: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    triggerToast(
+      status === "hadir"
+        ? `Tercatat hadir: ${cls.course}`
+        : `Ditandai libur/online: ${cls.course}`
+    );
   };
 
   const handleAddTask = async (e: React.FormEvent) => {
@@ -366,10 +450,10 @@ export default function AcaDashboard() {
         <div className="w-full max-w-sm rounded-2xl bg-[#121417] border border-[#23272F] p-6 sm:p-7 shadow-2xl">
           <div className="flex items-center justify-between mb-6">
             <img
-  src="/logo.png"
-  alt="Aca Logo"
-  className="w-9 h-9 rounded-xl object-cover border border-[#23272F]"
-/>
+              src="/logo.png"
+              alt="Aca Logo"
+              className="w-9 h-9 rounded-xl object-cover border border-[#23272F]"
+            />
             <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#181B20] border border-[#23272F] text-zinc-400 flex items-center gap-1.5">
               <Lock className="w-3 h-3 text-emerald-400" />
               Protected
@@ -424,10 +508,10 @@ export default function AcaDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-  src="/logo.png"
-  alt="Aca Logo"
-  className="w-8 h-8 rounded-lg object-cover border border-[#23272F] shrink-0"
-/>
+              src="/logo.png"
+              alt="Aca Logo"
+              className="w-8 h-8 rounded-lg object-cover border border-[#23272F] shrink-0"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-sm tracking-tight truncate">Aca Workspace</span>
@@ -470,7 +554,7 @@ export default function AcaDashboard() {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {/* KPI Bento Row: 2 columns on mobile, 4 columns on desktop */}
+        {/* KPI Bento Row */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="rounded-2xl p-4 sm:p-5 bg-[#121417] border border-[#23272F] flex flex-col justify-between">
             <div className="flex items-center justify-between text-zinc-400 gap-1">
@@ -549,8 +633,8 @@ export default function AcaDashboard() {
                 <span className="font-mono text-zinc-200 shrink-0">06:00</span>
               </div>
               <div className="flex items-center justify-between gap-1">
-                <span className="text-zinc-400 truncate">Alert H-1</span>
-                <span className="font-mono text-emerald-400 shrink-0">Tiap Jam</span>
+                <span className="text-zinc-400 truncate">Absen & H-1</span>
+                <span className="font-mono text-emerald-400 shrink-0">Aktif</span>
               </div>
             </div>
           </div>
@@ -558,84 +642,155 @@ export default function AcaDashboard() {
 
         {/* Main 12-Col Bento Grid */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-          {/* Left: Tasks (7 cols) */}
-          <div className="lg:col-span-7 rounded-2xl p-4 sm:p-6 bg-[#121417] border border-[#23272F]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-[#23272F]">
-              <div>
-                <h2 className="text-sm sm:text-base font-semibold tracking-tight">
-                  Daftar Tugas & Deadline
-                </h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Sinkron dua arah dengan <code className="text-zinc-300 font-mono">/tugas</code>
-                </p>
+          {/* Left: Tasks + Rekap Kehadiran (7 cols) */}
+          <div className="lg:col-span-7 space-y-5 sm:space-y-6">
+            {/* Tasks Card */}
+            <div className="rounded-2xl p-4 sm:p-6 bg-[#121417] border border-[#23272F]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-[#23272F]">
+                <div>
+                  <h2 className="text-sm sm:text-base font-semibold tracking-tight">
+                    Daftar Tugas & Deadline
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Sinkron dua arah dengan <code className="text-zinc-300 font-mono">/tugas</code>
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
+                  {coursesList.map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setSelectedCourse(c)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                        selectedCourse === c
+                          ? "bg-zinc-100 text-zinc-950"
+                          : "bg-[#181B20] text-zinc-400 hover:text-zinc-200 border border-[#23272F]"
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar">
-                {coursesList.map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => setSelectedCourse(c)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-                      selectedCourse === c
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "bg-[#181B20] text-zinc-400 hover:text-zinc-200 border border-[#23272F]"
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
+
+              <div className="divide-y divide-[#23272F]/70 mt-1">
+                {filteredTasks.length === 0 ? (
+                  <div className="py-10 sm:py-12 text-center">
+                    <p className="text-sm font-medium text-zinc-300">Belum ada tanggungan tugas</p>
+                    <p className="text-xs text-zinc-500 mt-1">
+                      Catat lewat Telegram atau tekan tombol &ldquo;+ Tugas&rdquo; di atas.
+                    </p>
+                  </div>
+                ) : (
+                  filteredTasks.map((t) => (
+                    <div key={t.id} className="py-3.5 sm:py-4 flex items-start justify-between gap-3 group">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <button
+                          onClick={() => handleCompleteTask(t)}
+                          title="Tandai selesai"
+                          className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 rounded border border-zinc-600 hover:border-emerald-400 active:bg-emerald-500/20 hover:bg-emerald-500/10 transition shrink-0 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                            <span className="text-sm font-medium text-zinc-100 leading-snug break-words">
+                              {t.title}
+                            </span>
+                            {isUrgent(t.deadline) && (
+                              <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                H-1
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-1.5 text-xs text-zinc-400">
+                            <span className="px-2 py-0.5 rounded bg-[#181B20] border border-[#23272F] text-zinc-300 font-medium">
+                              {t.course}
+                            </span>
+                            <span className="font-mono text-[11px] sm:text-xs">
+                              {formatDeadlineID(t.deadline)}
+                            </span>
+                          </div>
+                          {t.notes && t.notes !== "-" && (
+                            <p className="text-xs text-zinc-500 mt-1.5 break-words">{t.notes}</p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteTask(t)}
+                        title="Hapus tugas"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-zinc-500 hover:text-red-400 active:text-red-400 p-1.5 rounded-lg hover:bg-[#181B20] transition cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
-            <div className="divide-y divide-[#23272F]/70 mt-1">
-              {filteredTasks.length === 0 ? (
-                <div className="py-10 sm:py-12 text-center">
-                  <p className="text-sm font-medium text-zinc-300">Belum ada tanggungan tugas</p>
-                  <p className="text-xs text-zinc-500 mt-1">
-                    Catat lewat Telegram atau tekan tombol &ldquo;+ Tugas&rdquo; di atas.
+            {/* Rekap Presensi Perkuliahan Card */}
+            <div className="rounded-2xl p-4 sm:p-6 bg-[#121417] border border-[#23272F]">
+              <div className="flex items-center justify-between pb-4 border-b border-[#23272F]">
+                <div>
+                  <h2 className="text-sm sm:text-base font-semibold tracking-tight flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-emerald-400" />
+                    Rekap Presensi Kuliah
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Target aman syarat UAS minimal 75% • Sinkron <code className="text-zinc-300 font-mono">/absen</code>
                   </p>
                 </div>
+                <span className="text-xs font-mono text-zinc-400 bg-[#181B20] px-2.5 py-1 rounded-md border border-[#23272F]">
+                  {attendanceLogs.filter((l) => l.status === "hadir").length} Hadir
+                </span>
+              </div>
+
+              {attendanceSummary.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-6 text-center">
+                  Belum ada data mata kuliah atau presensi tercatat.
+                </p>
               ) : (
-                filteredTasks.map((t) => (
-                  <div key={t.id} className="py-3.5 sm:py-4 flex items-start justify-between gap-3 group">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <button
-                        onClick={() => handleCompleteTask(t)}
-                        title="Tandai selesai"
-                        className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 rounded border border-zinc-600 hover:border-emerald-400 active:bg-emerald-500/20 hover:bg-emerald-500/10 transition shrink-0 cursor-pointer"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                          <span className="text-sm font-medium text-zinc-100 leading-snug break-words">
-                            {t.title}
-                          </span>
-                          {isUrgent(t.deadline) && (
-                            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                              H-1
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-1.5 text-xs text-zinc-400">
-                          <span className="px-2 py-0.5 rounded bg-[#181B20] border border-[#23272F] text-zinc-300 font-medium">
-                            {t.course}
-                          </span>
-                          <span className="font-mono text-[11px] sm:text-xs">
-                            {formatDeadlineID(t.deadline)}
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {attendanceSummary.map((item) => {
+                    const isSafe = item.pct >= 75;
+                    return (
+                      <div
+                        key={item.course}
+                        className="p-3 rounded-xl bg-[#181B20]/50 border border-[#23272F] flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-medium text-zinc-100 line-clamp-1">
+                            {item.course}
+                          </p>
+                          <span
+                            className={`text-[11px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                              item.total === 0
+                                ? "bg-zinc-800 text-zinc-400"
+                                : isSafe
+                                ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                                : "bg-red-500/10 text-red-400 border border-red-500/20"
+                            }`}
+                          >
+                            {item.total === 0 ? "0x" : `${item.pct}%`}
                           </span>
                         </div>
-                        {t.notes && t.notes !== "-" && (
-                          <p className="text-xs text-zinc-500 mt-1.5 break-words">{t.notes}</p>
-                        )}
+                        <div className="w-full h-1.5 rounded-full bg-[#0B0C0E] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              item.total === 0
+                                ? "bg-zinc-700 w-0"
+                                : isSafe
+                                ? "bg-emerald-400"
+                                : "bg-red-400"
+                            }`}
+                            style={{ width: item.total === 0 ? "0%" : `${item.pct}%` }}
+                          />
+                        </div>
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          {item.hadir} dari {item.total} pertemuan
+                        </p>
                       </div>
-                    </div>
-                    <button
-                      onClick={() => handleDeleteTask(t)}
-                      title="Hapus tugas"
-                      className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-zinc-500 hover:text-red-400 active:text-red-400 p-1.5 rounded-lg hover:bg-[#181B20] transition cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    </button>
-                  </div>
-                ))
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
@@ -649,7 +804,7 @@ export default function AcaDashboard() {
                   <h2 className="text-sm sm:text-base font-semibold tracking-tight">
                     Jadwal Kuliah (KRS)
                   </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5">Ekstraksi otomatis PDF/Screenshot</p>
+                  <p className="text-xs text-zinc-500 mt-0.5">Klik absen langsung atau via Telegram</p>
                 </div>
                 <span className="text-xs font-mono text-zinc-400 bg-[#181B20] px-2.5 py-1 rounded-md border border-[#23272F] shrink-0">
                   {schedules.length} Kelas
@@ -678,28 +833,70 @@ export default function AcaDashboard() {
                     Tidak ada jadwal kuliah pada hari {selectedDay}.
                   </p>
                 ) : (
-                  daySchedules.map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-3 sm:p-3.5 rounded-xl bg-[#181B20]/60 border border-[#23272F] flex flex-col xs:flex-row xs:items-center justify-between gap-2 sm:gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-zinc-100 truncate">{c.course}</p>
-                        <p className="text-xs text-zinc-500 mt-0.5 flex items-center gap-1.5">
-                          <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
-                          <span className="truncate">{c.room || "-"}</span>
-                        </p>
-                        {attendanceToday[c.id] === "hadir" && (
-                          <span className="inline-block mt-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            ✓ Tercatat Hadir
+                  daySchedules.map((c) => {
+                    const todayStatus =
+                      selectedDay === todayDayName ? attendanceTodayMap[c.id] : undefined;
+
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-3 sm:p-3.5 rounded-xl bg-[#181B20]/60 border border-[#23272F] space-y-2.5"
+                      >
+                        <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-2 sm:gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-zinc-100 truncate">{c.course}</p>
+                            <p className="text-xs text-zinc-500 mt-0.5 flex items-center gap-1.5">
+                              <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                              <span className="truncate">{c.room || "-"}</span>
+                            </p>
+                          </div>
+                          <span className="text-[11px] sm:text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-md self-start xs:self-auto shrink-0">
+                            {c.start_time} – {c.end_time}
                           </span>
+                        </div>
+
+                        {/* Tombol Absen Hari Ini */}
+                        {selectedDay === todayDayName && (
+                          <div className="pt-2 border-t border-[#23272F]/70 flex items-center justify-between gap-2">
+                            {todayStatus === "hadir" ? (
+                              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                ✓ Tercatat Hadir Hari Ini
+                              </span>
+                            ) : todayStatus === "libur" ? (
+                              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                                🚫 Kelas Libur / Online
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-zinc-500">Presensi hari ini:</span>
+                            )}
+
+                            <div className="flex items-center gap-1.5 ml-auto">
+                              <button
+                                onClick={() => handleMarkAttendance(c, "hadir")}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                  todayStatus === "hadir"
+                                    ? "bg-emerald-500 text-zinc-950 font-semibold"
+                                    : "bg-[#121417] hover:bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                                }`}
+                              >
+                                Hadir
+                              </button>
+                              <button
+                                onClick={() => handleMarkAttendance(c, "libur")}
+                                className={`px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                  todayStatus === "libur"
+                                    ? "bg-zinc-300 text-zinc-950 font-semibold"
+                                    : "bg-[#121417] hover:bg-zinc-800 text-zinc-400 border border-[#23272F]"
+                                }`}
+                              >
+                                Libur
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
-                      <span className="text-[11px] sm:text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-md self-start xs:self-auto shrink-0">
-                        {c.start_time} – {c.end_time}
-                      </span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
