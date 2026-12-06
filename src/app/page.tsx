@@ -77,6 +77,7 @@ export default function AcaDashboard() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [materials, setMaterials] = useState<MaterialGroup[]>([]);
+  const [attendanceToday, setAttendanceToday] = useState<Record<string, string>>({});
   const [selectedCourse, setSelectedCourse] = useState<string>("Semua");
   const [selectedDay, setSelectedDay] = useState<string>("Senin");
   const [clock, setClock] = useState<string>("");
@@ -205,10 +206,21 @@ export default function AcaDashboard() {
       setMaterials(grouped);
     });
 
+    const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+    const qAbsen = query(collection(db, "attendance_logs"), where("date", "==", todayStr));
+    const unsubAbsen = onSnapshot(qAbsen, (snapshot) => {
+      const map: Record<string, string> = {};
+      snapshot.docs.forEach((d) => {
+        map[d.data().schedule_id] = d.data().status;
+      });
+      setAttendanceToday(map);
+    });
+
     return () => {
       unsubTasks();
       unsubSchedules();
       unsubMaterials();
+      unsubAbsen();
     };
   }, [isUnlocked]);
 
@@ -677,6 +689,11 @@ export default function AcaDashboard() {
                           <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
                           <span className="truncate">{c.room || "-"}</span>
                         </p>
+                        {attendanceToday[c.id] === "hadir" && (
+                          <span className="inline-block mt-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            ✓ Tercatat Hadir
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] sm:text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-md self-start xs:self-auto shrink-0">
                         {c.start_time} – {c.end_time}
