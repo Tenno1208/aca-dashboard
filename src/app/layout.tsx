@@ -12,6 +12,9 @@ const jetbrains = JetBrains_Mono({
   variable: "--font-mono",
 });
 
+// GANTI dengan URL Vercel kamu yang asli (tanpa garis miring di akhir)
+const SITE_URL = "https://aca-dashboard.vercel.app";
+
 export const viewport: Viewport = {
   themeColor: "#0B0C0E",
   width: "device-width",
@@ -20,6 +23,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "Aca — Academic Companion Workspace",
   description:
     "Asisten kuliah cerdas untuk pantau deadline tugas, jadwal KRS otomatis, dan tanya jawab materi PDF secara real-time.",
@@ -37,15 +41,18 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "id_ID",
+    url: SITE_URL,
     siteName: "Aca Workspace",
     title: "Aca — Academic Companion Workspace",
     description:
       "Pantau deadline tugas, jadwal kuliah KRS, dan diskusi materi PDF secara real-time.",
     images: [
       {
-        url: "/logo.png",
+        url: `${SITE_URL}/logo.png`,
+        secureUrl: `${SITE_URL}/logo.png`,
         width: 512,
         height: 512,
+        type: "image/png",
         alt: "Aca Academic Companion Logo",
       },
     ],
@@ -55,7 +62,7 @@ export const metadata: Metadata = {
     title: "Aca — Academic Companion Workspace",
     description:
       "Pantau deadline tugas, jadwal kuliah KRS, dan diskusi materi PDF secara real-time.",
-    images: ["/logo.png"],
+    images: [`${SITE_URL}/logo.png`],
   },
 };
 
