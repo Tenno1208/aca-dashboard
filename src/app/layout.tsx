@@ -13,7 +13,7 @@ const jetbrains = JetBrains_Mono({
 });
 
 // GANTI dengan URL Vercel kamu yang asli (tanpa garis miring di akhir)
-const SITE_URL = "https://aca-dashboard.vercel.app";
+const SITE_URL = "https://aca-dashboard-chi.vercel.app";
 
 export const viewport: Viewport = {
   themeColor: "#0B0C0E",
