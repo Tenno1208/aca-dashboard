@@ -353,9 +353,11 @@ export default function AcaDashboard() {
       <div className="min-h-screen bg-[#0B0C0E] text-zinc-100 flex items-center justify-center p-4">
         <div className="w-full max-w-sm rounded-2xl bg-[#121417] border border-[#23272F] p-6 sm:p-7 shadow-2xl">
           <div className="flex items-center justify-between mb-6">
-            <div className="w-9 h-9 rounded-lg bg-zinc-100 text-zinc-950 flex items-center justify-center font-bold text-sm">
-              A.
-            </div>
+            <img
+  src="/logo.png"
+  alt="Aca Logo"
+  className="w-9 h-9 rounded-xl object-cover border border-[#23272F]"
+/>
             <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#181B20] border border-[#23272F] text-zinc-400 flex items-center gap-1.5">
               <Lock className="w-3 h-3 text-emerald-400" />
               Protected
@@ -409,9 +411,11 @@ export default function AcaDashboard() {
       <header className="sticky top-0 z-30 border-b border-[#23272F] bg-[#0B0C0E]/85 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-zinc-100 text-zinc-950 flex items-center justify-center font-bold tracking-tight text-sm shrink-0">
-              A.
-            </div>
+            <img
+  src="/logo.png"
+  alt="Aca Logo"
+  className="w-8 h-8 rounded-lg object-cover border border-[#23272F] shrink-0"
+/>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-sm tracking-tight truncate">Aca Workspace</span>
